@@ -7,7 +7,7 @@ func fail(_ message:String) -> Never {
 }
 let args=CommandLine.arguments
 guard args.count>=8 else {
-    fail("swift compare.swift before.jpg after.jpg output.jpg 左标题 右标题 x y dx dy 说明 ...")
+    fail("swift compare.swift before.jpg after.jpg output.jpg 左标题 右标题 [全图标注] --detail 中心X 中心Y 边长比例 脸部 [脸部标注]")
 }
 let dest=URL(fileURLWithPath:args[3])
 guard ["jpg","jpeg"].contains(dest.pathExtension.lowercased()),!FileManager.default.fileExists(atPath:dest.path) else {fail("请指定新的 JPG 路径")}
@@ -22,14 +22,20 @@ func read(_ path:String)->CGImage {
 let left=read(args[1]),right=read(args[2])
 guard left.width==right.width && left.height==right.height else {fail("请先对齐构图和比例")}
 var details=[(CGRect,String)](),globalNotes=[String](),marks=[(Int,[Double],String)]()
+var noFace=false
 var k=6
 while k<args.count {
+    if args[k]=="--no-face" {
+        guard !noFace, details.isEmpty else {fail("不能重复指定脸部状态")}
+        noFace=true; k+=1; continue
+    }
     if args[k]=="--global" {
         guard k+1<args.count else {fail("缺少全局说明")}
         globalNotes.append(args[k+1]); k+=2;continue
     }
     guard k+4<args.count else {fail("标注参数不完整")}
     if args[k]=="--detail" {
+        guard !noFace, details.isEmpty, ["脸部","头脸"].contains(args[k+4]) else {fail("只允许一个脸部对比组")}
         let v=args[k+1...k+3].compactMap{Double($0)}
         guard v.count==3,v.allSatisfy({$0.isFinite && $0>=0 && $0<=1}),v[2]>0 else {fail("放大区域参数错误")}
         let side=(v[2]*Double(right.width)).rounded()
@@ -43,6 +49,7 @@ while k<args.count {
     }
     k+=5
 }
+guard noFace || details.count==1 else {fail("请指定一组 --detail 脸部，无可见脸部才用 --no-face")}
 let count=marks.count
 guard count+globalNotes.count>0 else {fail("请标注实际修改")}
 let w=1200,h=Int(1200.0*Double(left.height)/Double(left.width))
@@ -54,12 +61,13 @@ for mark in marks {
     localIndices.append(counts[mark.0])
     counts[mark.0]+=1
 }
-var cursor=0
+var cursor=0, globalTop=0
 for panel in counts.indices {
     tops.append(cursor+110)
     cursor+=110+(panel==0 ? h:w)+100*((counts[panel]+1)/2)+40
+    if panel==0 {globalTop=cursor;cursor+=86*globalNotes.count}
 }
-let width=2460,height=cursor+86*globalNotes.count
+let width=2460,height=cursor
 let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.calibratedRGB,bytesPerRow:0,bitsPerPixel:0)!
 NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:bitmap)!
 let ctx=NSGraphicsContext.current!.cgContext
@@ -89,7 +97,7 @@ for (j,item) in details.enumerated(){
         guard let crop=img.cropping(to:item.0) else {fail("无法放大")}
         let x=20+1220*i
         ctx.draw(crop,in:CGRect(x:x,y:height-top-w,width:w,height:w))
-        label(item.1+(i==0 ? " · 修前":" · 修后"),x+10,top-55,39,gold)
+        label(item.1+" · "+args[4+i],x+10,top-55,39,gold)
     }
 }
 for (n,mark) in marks.enumerated(){
@@ -108,7 +116,7 @@ for (n,mark) in marks.enumerated(){
     dot(a,b,n+1);label(mark.2,a+55,b,36)
 }
 for (i,note) in globalNotes.enumerated(){
-    let y=cursor+32+i*86
+    let y=globalTop+32+i*86
     label("全片",40,y,34,gold);label(note,166,y,36)
 }
 NSGraphicsContext.current=nil
